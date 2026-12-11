@@ -33,7 +33,7 @@ export default function AssistantDrawer({
           <button role="tab" aria-selected={tab === "agent"} className={tab === "agent" ? "on agent" : ""} onClick={() => onTab("agent")}>
             <Bot size={14} /> WeatherWise Agent
           </button>
-          <button role="tab" aria-selected={tab === "genie"} className={tab === "genie" ? "on genie" : ""} onClick={() => onTab("genie")}>
+          <button data-tour="tab-genie" role="tab" aria-selected={tab === "genie"} className={tab === "genie" ? "on genie" : ""} onClick={() => onTab("genie")}>
             <MessageSquareText size={14} /> Ask Genie
           </button>
         </div>
@@ -41,10 +41,10 @@ export default function AssistantDrawer({
           <X size={16} />
         </button>
       </div>
-      <div className={`assist-panel ${tab === "agent" ? "" : "hidden"}`}>
+      <div data-tour="assist-agent" className={`assist-panel ${tab === "agent" ? "" : "hidden"}`}>
         <AgentChat enabled={agentEnabled} pending={pending} />
       </div>
-      <div className={`assist-panel ${tab === "genie" ? "" : "hidden"}`}>
+      <div data-tour="assist-genie" className={`assist-panel ${tab === "genie" ? "" : "hidden"}`}>
         <GeniePanel enabled={genieEnabled} />
       </div>
     </aside>

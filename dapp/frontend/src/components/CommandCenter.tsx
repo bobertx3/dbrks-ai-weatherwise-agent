@@ -9,7 +9,7 @@ import { Kpi, Skeleton } from "./Dashboard";
 const STATUS_ORDER = ["In-Transit", "Delayed", "Out-for-Delivery", "Label-Create", "Delivered"];
 const STATUS_TONE: Record<string, string> = { "In-Transit": "var(--teal)", Delayed: "var(--coral)", "Out-for-Delivery": "var(--blue)", "Label-Create": "var(--soft)", Delivered: "var(--muted)" };
 const nf = new Intl.NumberFormat("en-US");
-const ROW_LIMIT = 12; // riskiest first; the rest behind "Show all"
+const ROW_LIMIT = 8; // riskiest first; the rest behind "Show all"
 
 /** Risk first: sensor already out of range, then delayed (longer weather exposure); then soonest ETA. */
 const PRI: Record<string, number> = { STAT: 0, Urgent: 1, Routine: 2 };
@@ -29,11 +29,9 @@ function askFor(r: MapRoute): string {
 }
 
 export default function CommandCenter({
-  catalog,
   warehouseOk,
   onAsk,
 }: {
-  catalog: string;
   warehouseOk: boolean | null;
   onAsk: (prompt: string) => void;
 }) {
@@ -91,18 +89,10 @@ export default function CommandCenter({
 
   return (
     <>
-      <div className="pane-head">
-        <div>
-          <div className="lbl teal">COMMAND CENTER · LIVE SUPPLY CHAIN</div>
-          <h2>Temperature-controlled logistics network &amp; shipments</h2>
-        </div>
-        <div className="lbl">{catalog}</div>
-      </div>
-
       {error && <div className="notice">Dashboard data unavailable: {error}</div>}
 
       {/* Status is the headline: total + one tile per status. Active-status tiles apply the chip filter. */}
-      <div className="kpis">
+      <div className="kpis" data-tour="kpis">
         <Kpi label="Shipments" value={kpi?.total_shipments} caption="all statuses" />
         {statusTiles.map((t) => {
           const active = chips.some((c) => c.status === t.status);
@@ -116,22 +106,27 @@ export default function CommandCenter({
             >
               <div className="lbl" title={t.status}>{t.status.replace(/-/g, " ").toUpperCase()}</div>
               <div className="v" style={{ color: STATUS_TONE[t.status] ?? "var(--text)" }}>{nf.format(t.shipments)}</div>
-              <div className="cap">{active ? (status === t.status ? "filtering · click to clear" : "click to filter") : "complete"}</div>
+              <div className="cap">{status === t.status ? "filtering · click to clear" : active ? "\u00a0" : "complete"}</div>
             </button>
           );
         })}
       </div>
 
-      <div className="cc-map" ref={mapRef}>
-        <NetworkMap warehouseOk={warehouseOk} data={map} statusFilter={status} focus={focus} embedded onAskRoute={(r) => onAsk(askFor(r))} />
-      </div>
-
-      <div className="card cc-table">
+      {/* the shipment list on the left, the map on the right */}
+      <div className="cc-split">
+      <div className="card cc-table" data-tour="table">
         <div className="cc-table-head">
           <div>
             <div className="lbl">ACTIVE SHIPMENTS</div>
             <h3>Riskiest first · click a row to see it on the map</h3>
           </div>
+          {status && overview && (
+            <button className="chip on" onClick={() => setStatus(null)} title="Clear the status filter">
+              {status} <b>{rows.length}</b> ✕
+            </button>
+          )}
+          {/* The KPI tiles above are the status filter; these chips only stand in when they can't load. */}
+          {!overview && (
           <div className="chips" role="group" aria-label="Filter by status">
             <button className={`chip ${status === null ? "on" : ""}`} onClick={() => setStatus(null)}>
               All <b>{routes.length}</b>
@@ -146,6 +141,7 @@ export default function CommandCenter({
               </button>
             ))}
           </div>
+          )}
         </div>
 
         {!map ? (
@@ -165,8 +161,8 @@ export default function CommandCenter({
                 </tr>
               </thead>
               <tbody>
-                {(showAll ? rows : rows.slice(0, ROW_LIMIT)).map((r) => (
-                  <tr key={r.shipment_id} className={focus?.shipment_id === r.shipment_id ? "sel" : ""} onClick={() => pick(r)}>
+                {(showAll ? rows : rows.slice(0, ROW_LIMIT)).map((r, i) => (
+                  <tr key={r.shipment_id} data-tour={i === 0 ? "row-first" : undefined} className={focus?.shipment_id === r.shipment_id ? "sel" : ""} onClick={() => pick(r)}>
                     <td className="mono teal">{r.shipment_id}{r.priority === "STAT" && <span className="stat-dot" title="STAT"> ●</span>}</td>
                     <td className="prod" title={`${r.product_name}\n${r.origin} → ${r.destination}`}>
                       <div className="p-name">{r.product_name}</div>
@@ -190,6 +186,7 @@ export default function CommandCenter({
                       <button
                         className="row-ask"
                         data-keep-assist
+                        data-tour={i === 0 ? "row-ask-first" : undefined}
                         title="Ask the WeatherWise agent about this shipment"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -211,6 +208,11 @@ export default function CommandCenter({
             )}
           </div>
         )}
+      </div>
+        <div className="cc-map" ref={mapRef}>
+          <NetworkMap warehouseOk={warehouseOk} data={map} statusFilter={status} focus={focus} embedded />
+        </div>
+
       </div>
 
       {!overview ? <div className="card"><Skeleton /></div> : <InventoryGrid cells={overview.inventory_matrix ?? []} />}
