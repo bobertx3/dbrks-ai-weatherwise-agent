@@ -1,22 +1,19 @@
 ## MedTech Weatherwise Agent - Intelligent Supply Chain
 
-The **WeatherWise Supply Chain Escalation Agent** helps MedTech operations teams **anticipate and mitigate weather-related shipment risks** using live data, predictive reasoning, and automated escalation workflows.
+Temperature-controlled logistics for surgical supplies. Implants, heart valves, tissue grafts and biologics are scrapped if they get too warm or too cold in transit. The **WeatherWise agent** finds at-risk shipments, checks the live forecast and the supplier's SOP, finds backup stock, and sends the email and SMS escalation. A person approves every escalation.
 
-![Chat Landing](img/06_app_chat_landing.png)
+Everything runs on Databricks: the data and tools are governed in Unity Catalog, the agent runs on Model Serving and calls its model through the Unity AI Gateway, and the presenter app is a Databricks App.
 
----
-
-### Mission
-Detect and resolve **shipment disruptions** before they impact **patients, compliance, or cost**.
+![Command Center](img/16_app_command_center.png)
 
 ---
 
 ### Scenario
 
-Business Process
+Business process today
 ![](img/manual_flow.png)
 
-Agent Flow
+With the agent
 ![](img/agent_flow.png)
 
 ---
@@ -41,7 +38,7 @@ flowchart LR
     ZB[Zerobus Ingest<br/>gRPC · no Kafka]
 
     subgraph UC["Unity Catalog"]
-      T[Delta tables<br/>shipments · inventory · suppliers<br/>shipment_sensor_readings]
+      T[Delta tables<br/>shipments · inventory · suppliers<br/>sites · facilities]
       O[Genie Ontology<br/>modeled + learned knowledge]
       VS[Vector Search<br/>supplier_sops_vs_index]
     end
@@ -55,7 +52,7 @@ flowchart LR
     end
 
     GW[Unity AI Gateway<br/>model service weatherwise_llm → GPT 5.6<br/>cost controls · policies · observability]
-    A[WeatherWise agent<br/>Model Serving · LangGraph · ResponsesAgent]
+    A[WeatherWise agent<br/>Model Serving · ResponsesAgent]
     LB[Lakebase<br/>synced tables · fast app reads]
     ML[MLflow<br/>traces every run · evaluation]
   end
@@ -82,122 +79,97 @@ flowchart LR
   G1 <-. Genie API .-> GA
 ```
 
-**Genie Ontology** in Unity Catalog has two parts:
-
-- **Modeled knowledge:** defined, governed & certified in UC (metric views, domains, pages, certification).
-- **Learned knowledge:** auto-extracted from assets & usage (metric views, dashboards, SQL queries, Genie Agents).
-
-The Genie agent answers people's questions from the app and from Genie One. The WeatherWise agent doesn't call it.
+- **Genie Ontology** in Unity Catalog has two parts. *Modeled knowledge* is defined, governed and certified in UC: the `shipment_risk_metrics` metric view, the Supply Chain domain, the "Cold-Chain Shipment Risk" page and certification. *Learned knowledge* is auto-extracted from assets and usage: metric views, dashboards, SQL queries and Genie Agents.
+- **Genie** answers people's questions from the app and from Genie One. The WeatherWise agent doesn't call it.
+- **Sensor data in this demo:** the diagram shows the production pattern, with loggers streaming through Zerobus Ingest. Here, each shipment's latest reading is the `last_recorded_temp_f` column in the synthetic `shipments` data.
 
 | Stage | What happens | Where |
 |---|---|---|
-| **Ingest** | CSVs land as Delta tables; UC functions and the SOP vector index are created | `data/setup_data.ipynb`, `agent_src/tools/uc_tools/` |
-| **Build + evaluate** | Agent is unit-tested, evaluated with LLM judges, logged and registered to UC; traces are archived to UC table `weatherwise_traces` | `agent_src/agent_eval_notebook.ipynb` (Lakeflow Job `weatherwise-agent-eval`) |
-| **Serve** | `agents.deploy` puts the registered version on Model Serving; the agent calls GPT through the **Unity AI Gateway** | endpoint `agents_bldemos-agentbricks_weatherwise-weatherwise` |
-| **Experience** | The app reads KPIs from Lakebase synced tables (SQL warehouse as fallback), chats with the agent endpoint, and asks Genie over the Genie API | `dapp/` (app `weatherwise-chat-agent`) |
-
-> A person approves every escalation. All demo data is synthetic.
+| **Load** | CSVs land in a UC volume and become Delta tables and relative-date views, plus the metric view, the Genie space and the UC function tools | `setup` job (`data/setup_data.ipynb`, `uc_semantics/`, `agent_src/tools/uc_tools/`) |
+| **Build + evaluate** | The agent is tested, evaluated with LLM judges, logged and registered to UC | `agent_eval` job (`agent_src/agent_eval_notebook.ipynb`) |
+| **Serve** | `agents.deploy` puts the registered version on Model Serving. The agent calls GPT through the Unity AI Gateway model service `weatherwise_llm` | endpoint `agents_bldemos-agentbricks_weatherwise-weatherwise` |
+| **Experience** | The app reads the tiles, table and map from Lakebase synced tables (SQL warehouse as fallback), streams the agent, and asks Genie over the Genie API | `dapp/` (app `weatherwise-chat-agent`) |
 
 ---
 
-### Example Queries
+### The app
 
-| Category | Example |
-|-----------|----------|
-| **Full Automation** | "The weather in New York will be hot tomorrow. Which in-transit shipments are at risk, what escalation steps should I take, and is there a backup supplier nearby? Email me a report and send an SMS summary." |
-| **Weather Risks** | "Which shipments are at risk due to high temperatures in NYC?" |
-| **Delivery Status** | "Show in-transit implant shipments for this week." |
-| **Supplier SOPs** | "What's Zimmer's escalation process for temperature exceptions?" |
+One **Command Center** page:
 
----
+- **Status tiles**: total shipments, then one tile per status (In-Transit, Delayed, Out-for-Delivery, Label-Create, Delivered). Click a tile to filter the table and the map.
+- **Active shipments** (left): riskiest first, meaning out-of-range sensors, then delays, then STAT priority. Click a row to fly to it on the map. **Ask** sends that shipment to the agent.
+- **Network map** (right): supply centers, distribution centers, hospitals and clinics, with routes colored by risk (red out of temperature range, amber delayed, green on track). Views: US, Northeast, NYC. A selected shipment is labeled on the map; press Esc or the chip in the map toolbar to clear it.
+- **Inventory**: on-hand units by product and site.
 
-### Business Value
+The **assistant drawer** (Ask WeatherWise) has two tabs:
 
-#### Speed
-- **Hours to seconds** for risk detection
-- Automated **weather + shipment correlation**
-- One-click **escalation and notification**
+- **WeatherWise agent**: streams each tool call with its request and response, then the answer. Its suggested prompts use today's weather hot spots (`/api/weather/hotspot`).
+- **Ask Genie**: plain-English questions over the same tables, answered as the signed-in user, with the SQL shown.
 
-#### Savings
-- Avoids **spoilage, delays, and SLA fines**
-- Reduces **manual triage workload**
-- Maximizes **on-time, in-spec delivery**
+The header links to the AI/BI **Dashboard** and **Genie One** when they're configured.
 
-#### Compliance
-- Follows **supplier SOPs automatically**
-- Provides **audit-ready traceability**
-- Strengthens **patient safety assurance**
+The **demo bar** is for presenters:
 
----
+| Button | What it does |
+|---|---|
+| **Walkthrough (T)** | Guided tour of the demo. Press T to start or end it, ← → to step, Esc to stop |
+| **Problem & Solution** | The problem, the solution and four before → after shifts |
+| **Outcome Maps** | Life Sciences outcome map with this app's use case highlighted |
+| **Architecture** | The interactive diagram above |
+| **Talk Track & FAQs** | Opens `talk-track.html` in a small window: the SA talk track and likely questions |
+| **Reset demo** | Closes everything and clears both conversations |
 
-### Escalation Crew — Agents and Tools
-
-#### METEOROLOGIST
-**Role:** Weather and risk analyst
-**Goal:** Analyze forecast data and compute temperature gaps between ambient and shipment thresholds
-**Tools:** `check_weather`, `temp_gap`
+Terms: **STAT** = needed for a scheduled procedure, ships first. **Excursion** = the latest sensor reading is outside the product's allowed range.
 
 ---
 
-#### SQL ANALYST
-**Role:** Data analyst focused on MedTech shipment logistics
-**Goal:** Retrieve shipments (optionally filtered by destination and/or status) and expose the maximum allowable temperatures needed for risk evaluation
-**Tools:** `get_shipments`, `get_backup_inventory`
+### The agent
+
+One tool-calling agent (`agent_src/weatherwise_agent.py`), wrapped as an MLflow **ResponsesAgent**. It's a small loop around a LangChain chat model with bound tools, with no LangGraph. Independent tool calls run in parallel. On follow-up questions, results of read-only tools are reused from earlier in the conversation, while email and SMS always run again so they can be resent.
+
+The system prompt organizes the work as a crew of roles:
+
+| Role | Job | Tools |
+|---|---|---|
+| **SQL analyst** | Find shipments by destination, status or ID, with each product's allowed range | `get_shipments` |
+| **Meteorologist** | Check the forecast on the route and classify weather and temperature risk | `check_weather`, `temp_gap` |
+| **Escalation analyst** | Find the supplier's escalation contact, nearby backup stock and the SOP step for this product and issue | `get_supplier_details`, `get_backup_inventory`, `search_supplier_sops` |
+| **Email copywriter** | Write and send the escalation summary | `send_email` |
+| **Texter** | Send a short SMS alert | `send_sms` |
+| **Event networking** | Event greeting text with a LinkedIn link, separate from escalations | `send_connect_sms` |
+
+#### Tools
+
+| Tool | Type | What it does |
+|---|---|---|
+| `get_shipments` | UC function | Shipments with carrier, status, priority, delay and the latest sensor reading |
+| `get_backup_inventory` | UC function | Nearby backup stock |
+| `get_supplier_details` | UC function | Supplier info and escalation contacts |
+| `temp_gap` | UC function | How far a temperature is from the allowed limit |
+| `search_supplier_sops` | Vector Search | The matching supplier SOP, cited |
+| `check_weather` | Custom (Python) | Current temperature and a 7-day forecast from Open-Meteo |
+| `send_email` | Custom (Python) | Escalation email via Mailgun |
+| `send_sms` | Custom (Python) | SMS alert via Twilio |
+| `send_connect_sms` | Custom (Python) | Event greeting with `LINKEDIN_URL` |
+
+The model is the Unity AI Gateway **model service** `<catalog>.<schema>.weatherwise_llm`. It routes to `LLM_DESTINATION_MODEL` (GPT 5.6) and logs every call to the inference table `weatherwise_llm_payload`.
 
 ---
 
-#### SUPPLIER RESEARCHER
-**Role:** Knowledge analyst specializing in supplier compliance and escalation workflows
-**Goal:** Identify supplier-specific SOPs, escalation contacts, and nearby backup inventory
-**Tools:** `get_supplier_details`, `search_supplier_sops`
+### Demo data
 
----
+Synthetic and seeded, generated by `data/generate_synthetic_data.py`:
 
-#### EMAIL COPYWRITER
-**Role:** Communications agent for detailed escalation summaries
-**Goal:** Compose and send email reports summarizing affected shipments and next steps
-**Tools:** `send_email` (via any email service API)
+| File | Rows | What it holds |
+|---|---|---|
+| `shipments.csv` | 150 | Product, supplier, route, carrier, status, delay, priority, procedure date, latest sensor reading, the product's allowed range, and origin/destination coordinates |
+| `inventory.csv` | 105 | On-hand units by site, product and lot expiry |
+| `sites.csv` | 25 | 10 supply centers and 15 distribution centers |
+| `facilities.csv` | 60 | 38 hospitals and 22 clinics, each served by a site |
+| `suppliers.csv` | 10 | Supplier contacts and escalation references |
+| `supplier_sops.csv` | 96 | Product-specific supplier SOPs, indexed for Vector Search |
 
----
-
-#### TEXTER
-**Role:** Rapid notifier for short alerts
-**Goal:** Send SMS notifications to field or operations teams for immediate awareness
-**Tools:** `send_sms` (via any SMS service)
-
----
-
-### Tools Overview
-
-#### Unity Catalog Tools
-| Tool | Description |
-|------|--------------|
-| `get_shipments` | Retrieve shipment, carrier, and temperature data |
-| `get_backup_inventory` | Identify alternate or nearby stock locations |
-| `get_supplier_details` | Retrieve supplier info and escalation contacts |
-| `temp_gap` | Calculate ambient vs. threshold temperature differences |
-| `search_supplier_sops` | Retrieve escalation SOPs from the vector search index |
-
-#### Custom Tools
-| Tool | Description |
-|------|--------------|
-| `check_weather` | Get live or forecasted weather for destination routes |
-| `send_email` | Send escalation summaries via **Mailgun** (or any email service API) |
-| `send_sms` | Send short alerts via **Twilio SMS** |
-| `send_connect_sms` | Event networking: one greeting text with a LinkedIn link (`LINKEDIN_URL`) |
-
----
-
-### Demo Data Sources
-
-| File | Description |
-|------|--------------|
-| `shipments.csv` | Shipment details, ETA, carrier, and temperature logs. Each row carries its product's own allowed range (`temperature_min_f` / `temperature_max_f`) |
-| `suppliers.csv` | Supplier contacts and escalation references |
-| `inventory.csv` | Warehouse and backup inventory data |
-| `supplier_sops.csv` | Product-specific supplier SOPs and escalation documents (for RAG), one per product |
-
-Synthetic product lines (fictional, based on real device and biologic categories):
+Products (fictional, based on real device and biologic categories):
 
 | Product | Based on | Allowed range (°F) | Why |
 |---------|----------|--------------------|-----|
@@ -209,197 +181,155 @@ Synthetic product lines (fictional, based on real device and biologic categories
 | Cardiac Stent Kit (coated) | Drug-eluting coronary stent | 59 to 77 | Heat degrades the drug coating |
 | Drug-Coated Balloon Catheter (paclitaxel) | Paclitaxel drug-coated balloon | 59 to 86 | Upper-limit product; heat is the failure mode |
 
+#### Runs on any day (relative dates)
+
+Shipment and inventory dates are stored as **days from the demo date** in `shipments_base` and `inventory_base`. `shipments` and `inventory` are **views** that add those days to today (America/New_York), so the agent, UC functions, metric view, Genie and dashboard always see current dates with no refresh job. Lakebase syncs the `*_base` tables, and the app does the same date math in its Postgres queries (`pt()` in `dapp/app.py`).
+
+Weather is never stored. The agent and the app read the live forecast from Open-Meteo.
+
 ---
 
-## Installation & Setup
+## Installation & setup
 
 ### Prerequisites
 
-* **Databricks workspace** with **Unity Catalog** enabled
-* **MLflow 3.0+** with **Model Serving**
+- A Databricks workspace with **Unity Catalog**, **Model Serving**, **Vector Search** and a **SQL warehouse**
+- The Databricks CLI, authenticated to that workspace (`--profile <PROFILE>` below)
+- Optional: **Lakebase** for fast app reads. Without it, the app reads from the SQL warehouse.
+- Optional: **Mailgun** (email) and **Twilio** (SMS). Without them, remove those tools from `weatherwise_agent.py` and the system prompt. To check them first, use `tests/manually_test_tools.ipynb`.
 
-#### Optional Custom Tools
+### 1. Configure the environment
 
-* **Mailgun** — for email alerts. Obtain API credentials from your Mailgun account.
-* **Twilio** — for SMS alerts. Obtain API credentials from your Twilio account.
-
-> **Note:**
-> If you don't plan to use Email or SMS, remove those tools from `weatherwise_agent.py` and update the system prompt accordingly.
-> If you do plan to use them, configure the services first, then use `tests/manually_test_tools.ipynb` to verify the integrations before running the agent.
-
----
-
-### Repository Design
-
-```
-databricks.yml                    # Bundle: the Databricks App + the agent eval Lakeflow Job
-.env                              # Your config + secrets (gitignored; synced to your workspace folder)
-_env                              # Template for .env (no secrets)
-setup.sh                          # One-shot setup script (imports notebooks, runs them as jobs)
-
-agent_src/
-├── weatherwise_agent.py          # LangGraph ResponsesAgent; LLM via Unity AI Gateway (ChatOpenAI)
-├── agent_eval_notebook.ipynb     # Unit test → log → evaluate → register (UC) → deploy (Model Serving)
-└── tools/
-    ├── uc_tools/                 # UC SQL functions + supplier SOP vector index notebooks
-    └── custom_tools/             # check_weather (Open-Meteo), send_email (Mailgun), send_sms + send_connect_sms (Twilio)
-
-dapp/                             # Databricks App: FastAPI backend + React frontend
-├── app.py                        # /api/health · /api/overview · /api/shipments/at-risk
-│                                 # /api/genie/ask · /api/agent/chat; serves the built SPA
-├── app.yaml                      # Runtime env; valueFrom keys match bundle resource names
-├── requirements.txt
-├── frontend/                     # Vite + React 19 + lucide (no Tailwind) → builds into dapp/static
-│   └── src/components/           # CommandCenter · NetworkMap · AssistantDrawer (AgentChat + GeniePanel) · Modals · Markdown
-└── static/                       # Built SPA (committed so the app deploys without a Node build)
-
-data/                             # setup_data.ipynb + demo CSVs
-genie/                            # Scripts to create the SQL warehouse and Genie space
-tests/manually_test_tools.ipynb   # Manual tool checks (weather, email, SMS)
-img/                              # README / solution-brief screenshots
-```
-
-**App layout.** One **Command Center** page:
-- KPI strip (shipments, in transit, delayed, temperature excursions, surgeries at risk, on-hand units)
-- US **network map** (supply centers, distribution centers, hospitals, clinics, routes colored by risk) with a "Surgeries at risk" list
-- **Active shipments** table with **status chips** (All · In-Transit · Delayed · …) that filter the table *and* the map's routes; clicking a row highlights the route; **Ask** sends that shipment to the agent
-- On-hand units by site
-
-A push-style **assistant drawer** (header button or floating "Ask WeatherWise") holds two tabs: the **WeatherWise Agent** (acts: tools, SOPs, alerts; shows a grouped, expandable tool-call trace) and **Ask Genie** (answers data questions with SQL). The demo bar opens **Problem & Solution**, **Outcome Maps** (Life Sciences), and the interactive **Architecture** diagram, plus a guided **Walkthrough** (press T).
-
-Priority **STAT** = needed for a scheduled procedure (ship immediately); **Surgery at risk** = ETA after the procedure date; **excursion** = latest sensor reading above the SOP max.
-
-**Bundle resources** (`databricks.yml`, target `dev` by default):
-
-| Resource | Name | Purpose |
-|---|---|---|
-| App | `weatherwise-chat-agent` | Source `./dapp`; bound to the agent endpoint (`CAN_QUERY`), SQL warehouse (`CAN_USE`), Genie space (`CAN_RUN`) |
-| Job | `weatherwise-agent-eval` | Runs `agent_src/agent_eval_notebook.ipynb` on serverless |
-
-Sync rules: `.env` is explicitly **included** (it is gitignored, but the notebook reads it in the workspace); `dapp/frontend/node_modules` is **excluded** (otherwise app deploys hang on "Downloading source code").
-
----
-
-### 1. Configure Environment
-
-Copy `_env` to `.env` and fill it in. `.env` is gitignored but uploaded to your private workspace folder by the bundle.
+Copy `_env` to `.env` and fill it in. `.env` is gitignored, but the bundle uploads it to your private workspace folder so the notebooks can read it.
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `TARGET_CATALOG`, `TARGET_SCHEMA` | agent, notebooks | e.g. `bldemos` / `agentbricks_weatherwise` |
-| `AGENT_NAME` | notebook, email tool | UC model name `<catalog>.<schema>.<AGENT_NAME>`; email sender name |
-| `MLFLOW_EXPERIMENT` | notebook | Experiment under `/Users/<you>/` |
-| `VS_INDEX`, `VS_INDEX_BASE_TABLE`, `RETRIEVER_TOOL_NAME` | agent, vector index notebook | SOP retrieval |
-| `AI_GATEWAY_MODEL` | agent, `setup_ai_gateway` | Unity AI Gateway **model service** the agent calls, e.g. `bldemos.agentbricks_weatherwise.weatherwise_llm` (required) |
-| `LLM_DESTINATION_MODEL` | `setup_ai_gateway`, agent | Model the service routes to, e.g. `system.ai.databricks-gpt-5-6-sol` |
-| `AGENT_LLM_SECRET_SCOPE` | notebook | Secret scope holding the agent LLM service principal's OAuth credentials (default `weatherwise-agent`) |
+| `TARGET_CATALOG`, `TARGET_SCHEMA` | everything | e.g. `bldemos` / `agentbricks_weatherwise` |
+| `WAREHOUSE_ID` | setup notebooks, UC functions | Keep it in step with the bundle variable `sql_warehouse_id` |
+| `GENIE_ID` | `uc_semantics/deploy_genie_space.py` | The Genie space to update; leave empty to create a new one |
+| `AGENT_NAME` | eval notebook, email tool | UC model `<catalog>.<schema>.<AGENT_NAME>`; email sender name |
+| `MLFLOW_EXPERIMENT` | eval notebook | Experiment under `/Users/<you>/` |
+| `VS_INDEX`, `VS_INDEX_BASE_TABLE`, `RETRIEVER_TOOL_NAME` | agent, setup | SOP retrieval |
+| `AI_GATEWAY_MODEL` | agent, `setup_ai_gateway.py` | The model service, e.g. `bldemos.agentbricks_weatherwise.weatherwise_llm` |
+| `LLM_DESTINATION_MODEL` | `setup_ai_gateway.py` | Where the service routes, e.g. `system.ai.databricks-gpt-5-6-sol` |
 | `AI_GATEWAY_BASE_URL` | agent | `https://<workspace>/ai-gateway/mlflow/v1` |
-| `DATABRICKS_HOST`, `DATABRICKS_TOKEN` | local runs only | **Not needed** in the workspace (job identity) and **not** passed to the endpoint |
+| `AGENT_LLM_SECRET_SCOPE` | eval notebook | Secret scope with the agent LLM service principal's OAuth credentials (default `weatherwise-agent`) |
 | `MAILGUN_API_URL`, `MAILGUN_API_KEY`, `SENDER`, `RECIPIENT` | `send_email` | Optional |
-| `SMS_ACCOUNT_SID`, `SMS_AUTH_TOKEN`, `SMS_ACCOUNT_ID` | `send_sms` | Optional. Either an API key (`SK…` + key secret + `SMS_ACCOUNT_ID="AC…"`) or the account SID (`AC…`) + Auth Token |
-| `WAREHOUSE_ID`, `GENIE_ID` | reference | The app gets these from bundle resources (`databricks.yml`), not `.env` |
+| `SMS_ACCOUNT_SID`, `SMS_AUTH_TOKEN`, `SMS_ACCOUNT_ID` | `send_sms` | Optional. An API key SID (`SK…`) and its secret; `SMS_ACCOUNT_ID` (`AC…`) only if your key needs it |
+| `LINKEDIN_URL` | `send_connect_sms` | Optional |
 
----
+The app's own settings are in `dapp/app.yaml`. The serving endpoint, warehouse, Genie space and Lakebase database come from bundle resources (`valueFrom`). `DASHBOARD_ID` and the optional `GENIE_ONE_URL` turn on the header links.
 
-### 2. Load Data & Initialize Assets
-
-Run **`data/setup_data.ipynb`** to load the CSVs into **Delta tables**, then:
-
-* **`agent_src/tools/uc_tools/tool_uc_functions.ipynb`** — create the Unity Catalog function tools
-* **`agent_src/tools/uc_tools/tool_uc_vector_index.ipynb`** — build the supplier SOP **Vector Search index**
-
-> **Tip:** Review the system prompt in `agent_src/weatherwise_agent.py` to understand the agent's persona, tools, and workflow.
-
----
-
-### 3. Deploy the Bundle
+### 2. Deploy the bundle and load the data
 
 ```bash
 databricks bundle validate --profile <PROFILE>
 databricks bundle deploy   --profile <PROFILE>
+databricks bundle run setup --profile <PROFILE>
 ```
 
-This uploads the repo (including `.env`) to `/Workspace/Users/<you>/weatherwise-agent-demo/files`, creates the agent eval job, and configures the app.
+`deploy` uploads the repo (including `.env`) to `/Workspace/Users/<you>/weatherwise-agent-demo/files`, creates the two jobs and configures the app. The **`setup`** job (serverless) then runs:
 
----
+| Task | What it does |
+|---|---|
+| `setup_data` | Schema, volume, CSV upload, Delta tables and relative-date views, and the Vector Search endpoint |
+| `uc_semantics` | The `shipment_risk_metrics` metric view |
+| `genie_space` | Creates or updates the Genie space from `uc_semantics/genie_space.json` |
+| `uc_functions` | The four UC function tools |
 
-### 4. Build, Evaluate, Register, and Deploy the Agent
+The SOP vector index notebook (`agent_src/tools/uc_tools/tool_uc_vector_index.ipynb`) isn't in the job, and its first cell exits on purpose because the index already exists in the demo workspace. To build the index in a new workspace, delete that cell and run the notebook once.
+
+The "Cold-Chain Shipment Risk" page is created separately with `uc_semantics/create_page.py` (see `uc_semantics/HANDOFF.md`).
+
+### 3. Give the agent access to its model (once)
+
+The deployed agent calls the model service as a dedicated service principal, because Model Serving's automatic auth passthrough doesn't cover model services:
+
+```bash
+./scripts/setup_agent_llm_sp.sh <PROFILE>   # workspace admin; --rotate mints a new secret
+```
+
+This creates the service principal and the `weatherwise-agent` secret scope. The agent's tools keep automatic auth passthrough through their declared resources, so **no PAT is stored on the endpoint**.
+
+### 4. Build, evaluate, register and deploy the agent
 
 ```bash
 databricks bundle run agent_eval --profile <PROFILE>
 ```
 
-The job runs `agent_src/agent_eval_notebook.ipynb` end to end:
+| Task | What it does |
+|---|---|
+| `setup_ai_gateway` | Creates the model service `weatherwise_llm` and grants the agent's service principal `EXECUTE` on it |
+| `agent_eval` | Runs `agent_src/agent_eval_notebook.ipynb`: test one escalation, log the model with its UC function and index resources, evaluate with `mlflow.genai.evaluate` (Correctness, Safety, RelevanceToQuery, Guidelines), register to UC, and deploy with `agents.deploy` to `agents_<catalog>-<schema>-<AGENT_NAME>` (15–25 minutes to become READY) |
 
-| Step | Description |
-|------|--------------|
-| **a. Setup MLflow** | Set the experiment |
-| **b. Import agent** | Load `weatherwise_agent.py` and its tools |
-| **c. Unit test** | One full escalation request, traced |
-| **d. Log** | `mlflow.pyfunc.log_model` with UC function + vector index resources |
-| **e. Evaluate** | `mlflow.genai.evaluate` with Correctness, Safety, RelevanceToQuery, Guidelines |
-| **f. Register** | New version of `<catalog>.<schema>.<AGENT_NAME>` in Unity Catalog |
-| **g. Deploy** | `agents.deploy` → endpoint `agents_<catalog>-<schema>-<AGENT_NAME>` (15–25 min to become READY) |
+Notebook runs and the served endpoint both log traces to the `MLFLOW_EXPERIMENT` experiment. The endpoint's request and response payloads go to the inference table `<catalog>.<schema>.weatherwise_payload`.
 
-You can also open the notebook in the workspace and run it interactively.
+### 5. Lakebase synced tables (optional)
 
----
-
-#### LLM via a Unity AI Gateway model service
-
-`agent_src/setup_ai_gateway.py` (first task of the `agent_eval` job) creates the model service `<catalog>.<schema>.weatherwise_llm`, which routes to `LLM_DESTINATION_MODEL` and logs every LLM call to the inference table `weatherwise_llm_payload`. The deployed agent calls it as a dedicated service principal, because Model Serving's automatic auth passthrough doesn't cover model services:
+When its `postgres` resource is set, the app reads the tiles, table and map from Lakebase. Synced tables are created with the CLI, because bundles can't define them yet. The commands, primary keys and the app's read grant are in the comments under the `postgres` resource in `databricks.yml`. After each `setup` run, re-sync them:
 
 ```bash
-./scripts/setup_agent_llm_sp.sh DEFAULT   # once (workspace admin): SP + secret scope weatherwise-agent; --rotate to mint a new secret
+scripts/lakebase_resync.sh --profile <PROFILE>
 ```
 
-The notebook passes `LLM_HOST` and `LLM_CLIENT_ID`/`LLM_CLIENT_SECRET` as `{{secrets/weatherwise-agent/...}}` references; `setup_ai_gateway` grants the SP `EXECUTE` on the service. The agent's tools keep automatic auth passthrough via the declared resources, so **no PAT is stored on the endpoint**. LLM calls attach a fresh OAuth token per request.
-
-#### MLflow traces in Unity Catalog
-
-The notebook uses the experiment named by `MLFLOW_EXPERIMENT` (under `/Users/<you>/`). Notebook runs **and** the served endpoint (via `MLFLOW_EXPERIMENT_ID`) log traces there, and `mlflow.tracing.archival.enable_databricks_trace_archival(...)` copies them into **one** Delta table:
-
-| Table | Contents |
-|---|---|
-| `<catalog>.<schema>.weatherwise_traces` | Agent traces from the experiment (archived periodically, so new traces appear after a short delay) |
-| `<catalog>.<schema>.weatherwise_payload` | Serving endpoint inference table: raw request/response payloads (endpoint AI Gateway config, not traces) |
-
-Override the table with `TRACE_TABLE` (full name) in `.env`.
-
----
-
-### 5. Deploy the App
+### 6. Deploy the app
 
 ```bash
-cd dapp/frontend && npm install && npm run build && cd -   # only after UI changes
+cd dapp/frontend && npm install && npm run build && cd -   # builds into dapp/static; only after UI changes
 databricks bundle deploy --profile <PROFILE>
 databricks bundle run weatherwise_chatapp --profile <PROFILE>
 ```
 
-Local development: run `uvicorn app:app --port 8000` in `dapp/` (with `WAREHOUSE_ID`, `GENIE_SPACE_ID`, `SERVING_ENDPOINT` set) and `npm run dev` in `dapp/frontend/` (Vite proxies `/api` to port 8000).
+**Local development:** from `dapp/`, run the backend with `uv run --python 3.12 --with-requirements requirements.txt --with uvicorn uvicorn app:app --port 8000`. Set `DATABRICKS_CONFIG_PROFILE`, `TARGET_CATALOG`, `TARGET_SCHEMA`, `WAREHOUSE_ID`, `GENIE_SPACE_ID` and `SERVING_ENDPOINT`, and optionally `LAKEBASE_ENDPOINT` and `LAKEBASE_SCHEMA`. `MAP_CSV_DIR=../data` serves the map from the CSVs. Then run `npm run dev` in `dapp/frontend/`; Vite proxies `/api` to port 8000.
+
+### AI/BI dashboard
+
+`dashboards/weatherwise_insights.lvdash.json` is the **WeatherWise Supply Chain Insights** dashboard: KPIs, arrivals by status, delay causes, excursions by product, delays by carrier, a destination map, a backup-stock heatmap and an at-risk table, with filters for priority, carrier, product and state. `dashboards/build_dashboard.py` builds it from `ds_ship.sql` and `ds_inv.sql`.
+
+```bash
+python3 dashboards/build_dashboard.py
+databricks lakeview update <DASHBOARD_ID> --dataset-catalog bldemos --dataset-schema agentbricks_weatherwise \
+  --serialized-dashboard "$(cat dashboards/weatherwise_insights.lvdash.json)" --profile <PROFILE>
+databricks lakeview publish <DASHBOARD_ID> --warehouse-id <WAREHOUSE_ID> --profile <PROFILE>
+```
+
+---
+
+### Repository layout
+
+```
+databricks.yml                  # Bundle: the app, the setup job, the agent_eval job
+_env                            # Template for .env (no secrets)
+agent_src/
+├── weatherwise_agent.py        # The agent (ResponsesAgent tool-calling loop) and its system prompt
+├── setup_ai_gateway.py         # Unity AI Gateway model service + EXECUTE grant
+├── agent_eval_notebook.ipynb   # Test → log → evaluate → register → deploy
+└── tools/
+    ├── uc_tools/               # UC function tools + the SOP vector index notebook
+    └── custom_tools/           # check_weather (Open-Meteo), send_email (Mailgun), send_sms + send_connect_sms (Twilio)
+data/                           # Synthetic CSVs, generate_synthetic_data.py, setup_data.ipynb
+uc_semantics/                   # Metric view, Genie space config, the Cold-Chain Shipment Risk page
+dashboards/                     # AI/BI dashboard and its builder
+scripts/                        # Agent LLM service principal setup, Lakebase re-sync
+dapp/                           # Databricks App
+├── app.py                      # FastAPI: /api/health · overview · shipments/at-risk · map · weather/hotspot
+│                               #          genie/ask · agent/chat · agent/stream; serves the built front end
+├── app.yaml                    # Runtime env; valueFrom keys match the bundle resource names
+├── frontend/                   # Vite + React 19 + lucide + react-leaflet (no Tailwind) → builds into dapp/static
+│   ├── public/talk-track.html  # The presenter talk track and FAQs
+│   └── src/
+│       ├── tour.ts             # Walkthrough steps
+│       └── components/         # CommandCenter · NetworkMap · InventoryGrid · AssistantDrawer (AgentChat, GeniePanel)
+│                               # Modals (Problem & Solution, Outcome Maps, Architecture) · Walkthrough · Markdown
+└── static/                     # Built front end (committed, so the app deploys without a Node build)
+tests/manually_test_tools.ipynb # Manual checks for weather, email and SMS
+img/                            # README screenshots
+```
+
+`genie/` and `setup.sh` come from the original version of this demo; the `setup` job and `uc_semantics/deploy_genie_space.py` replace them.
+
+Bundle sync: `.env` is explicitly **included** (it's gitignored, but the notebooks read it in the workspace), and `dapp/frontend/node_modules` is **excluded** (otherwise app deploys hang on "Downloading source code").
 
 ---
 
 © 2025 — *Authored by Bobby Leach*
-
-## AI/BI dashboard
-
-`dashboards/weatherwise_insights.lvdash.json` is the **WeatherWise Supply Chain Insights** dashboard (KPIs, arrivals by status, delay causes, excursions by product, delays by carrier, destination map, backup-stock heatmap, at-risk table; global filters for priority, carrier, product and state; linked to the Genie space). The app's **Dashboard** button opens the published version (`DASHBOARD_ID` in `dapp/app.yaml`).
-
-```bash
-databricks lakeview update <DASHBOARD_ID> --dataset-catalog bldemos --dataset-schema agentbricks_weatherwise \
-  --serialized-dashboard "$(cat dashboards/weatherwise_insights.lvdash.json)" --profile DEFAULT
-databricks lakeview publish <DASHBOARD_ID> --warehouse-id <WAREHOUSE_ID> --profile DEFAULT
-```
-
-## Runs on any day (relative dates)
-
-Shipment and inventory dates are stored as **days from today** in `shipments_base` / `inventory_base`
-(`*_in_days` columns, computed at load time from the CSVs' `DEMO_DATE` anchor in `data/setup_data.ipynb`).
-`shipments` and `inventory` are **views** that add those days to today (America/New_York), so the agent,
-UC functions, metric view, Genie and dashboard always see current dates with no refresh job. Lakebase
-syncs the `*_base` tables and the app does the same date math in its Postgres queries (`pt()` in `dapp/app.py`).
-
-Weather is live, so the agent panel's forecast prompts use **today's weather hot spots**
-(`/api/weather/hotspot`): the destinations whose forecast is furthest outside their products' ranges.
-

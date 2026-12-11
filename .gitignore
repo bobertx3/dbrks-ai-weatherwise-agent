@@ -12,3 +12,9 @@ __pycache__/
 .cluster_id
 .env.bkp
 .env.prev
+
+# Local tool and editor config (not needed to run or deploy the demo)
+.isaac/
+.claude/
+.vscode/
+.DS_Store
