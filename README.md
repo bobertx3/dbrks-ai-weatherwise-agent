@@ -23,71 +23,78 @@ Agent Flow
 
 ### Architecture
 
-![](img/arch.png)
+The app's **Architecture** modal (demo bar) shows the whole solution on one page. Hover any box to light up what feeds it and what it feeds.
 
-### Data Flow
-
-Left to right, the same flow the app's **Data Flow** modal animates:
+![Architecture](img/15_app_architecture.png)
 
 ```mermaid
 flowchart LR
-  subgraph SRC["Source data (synthetic)"]
-    S1[Shipments<br/>ETA · carrier · max temp]
-    S2[Inventory<br/>sites · lots · expiry]
-    S3[Suppliers<br/>contacts · escalation]
-    S4[Supplier SOPs<br/>escalation documents]
+  subgraph SRC["Sources"]
+    W[Outside world<br/>weather · Open-Meteo]
+    S[Shipments & inventory<br/>synthetic data]
+    P[Supplier SOPs<br/>escalation documents]
+    L[Shipment sensor loggers<br/>temp · humidity · GPS]
   end
 
-  subgraph IOT["Streaming · devices"]
-    L[Shipment sensor loggers<br/>temperature · humidity · GPS]
-    ZB[Zerobus Ingest<br/>gRPC record-by-record, no Kafka]
-    L --> ZB
-  end
+  subgraph DBX["Databricks"]
+    J[Lakeflow Job<br/>loads the data]
+    ZB[Zerobus Ingest<br/>gRPC · no Kafka]
 
-  subgraph UC["Unity Catalog · governed lakehouse (bldemos.agentbricks_weatherwise)"]
-    T[Delta tables<br/>shipments · inventory · suppliers · supplier_sops<br/>shipment_sensor_readings · streaming]
-    VS[Vector Search index<br/>supplier_sops_vs_index]
-    F[UC functions<br/>get_shipments · get_backup_inventory<br/>get_supplier_details · temp_gap]
-    M[Agent model<br/>weatherwise · registered]
-    IT[Inference table<br/>weatherwise_payload]
-    subgraph SEM["UC semantic stack"]
-      D[Domains] --- PG[Pages]
-      MV[Metric Views] --- W[Wikis]
+    subgraph UC["Unity Catalog"]
+      T[Delta tables<br/>shipments · inventory · suppliers<br/>shipment_sensor_readings]
+      O[Genie Ontology<br/>modeled + learned knowledge]
+      VS[Vector Search<br/>supplier_sops_vs_index]
     end
+
+    subgraph TOOLS["Agent tools"]
+      CW[check_weather<br/>Open-Meteo]
+      F[UC functions<br/>get_shipments · get_backup_inventory<br/>get_supplier_details · temp_gap]
+      AL[Alerts<br/>send_email · send_sms]
+      SS[SOP search<br/>search_supplier_sops]
+      GA[Genie agent<br/>Genie API · people only]
+    end
+
+    GW[Unity AI Gateway<br/>model service weatherwise_llm → GPT 5.6<br/>cost controls · policies · observability]
+    A[WeatherWise agent<br/>Model Serving · LangGraph · ResponsesAgent]
+    LB[Lakebase<br/>synced tables · fast app reads]
+    ML[MLflow<br/>traces every run · evaluation]
   end
 
-  subgraph SERVE["Model Serving · agent"]
-    A[WeatherWise agent<br/>LangGraph · ResponsesAgent]
-    GW[Unity AI Gateway model service<br/>weatherwise_llm · inference table weatherwise_llm_payload]
-    LLM[GPT 5.6<br/>system.ai.databricks-gpt-5-6-sol]
-    X[External tools<br/>check_weather · send_email · send_sms · send_connect_sms]
-    A --> GW --> LLM
-    A --> X
+  subgraph APP["Databricks App · people approve"]
+    FE[Front end<br/>chat · approvals] --> BE[Backend API<br/>runs as the user]
   end
+  G1[Genie One<br/>ask any data question]
 
-  ML[MLflow<br/>evaluation · traces → UC weatherwise_traces]
-  G[Genie<br/>Supply Chain Explorer]
-  APP[Databricks App<br/>dashboard · agent chat · Ask Genie]
-  U((Supply chain<br/>coordinator))
-
-  SRC -- Lakeflow Job --> UC
-  ZB -- direct to Delta --> T
-  F & VS --> A
-  M -- serve --> SERVE
+  S & P --> J --> T
+  L -. live .-> ZB -. live .-> T
+  T --> VS
+  T --> F
+  VS --> SS
+  O --> GA
+  W -.-> CW
+  CW & F & AL & SS --> A
+  GW <--> A
   A -.-> ML
-  T --> G
-  SERVE -- CAN_QUERY --> APP
-  G -- CAN_RUN --> APP
-  T -- SQL warehouse --> APP
-  APP --> U
+  T -- synced tables --> LB
+  BE <--> A
+  BE <--> LB
+  BE <-. Genie API .-> GA
+  G1 <-. Genie API .-> GA
 ```
+
+**Genie Ontology** in Unity Catalog has two parts:
+
+- **Modeled knowledge:** defined, governed & certified in UC (metric views, domains, pages, certification).
+- **Learned knowledge:** auto-extracted from assets & usage (metric views, dashboards, SQL queries, Genie Agents).
+
+The Genie agent answers people's questions from the app and from Genie One. The WeatherWise agent doesn't call it.
 
 | Stage | What happens | Where |
 |---|---|---|
 | **Ingest** | CSVs land as Delta tables; UC functions and the SOP vector index are created | `data/setup_data.ipynb`, `agent_src/tools/uc_tools/` |
 | **Build + evaluate** | Agent is unit-tested, evaluated with LLM judges, logged and registered to UC; traces are archived to UC table `weatherwise_traces` | `agent_src/agent_eval_notebook.ipynb` (Lakeflow Job `weatherwise-agent-eval`) |
 | **Serve** | `agents.deploy` puts the registered version on Model Serving; the agent calls GPT through the **Unity AI Gateway** | endpoint `agents_bldemos-agentbricks_weatherwise-weatherwise` |
-| **Experience** | The app reads KPIs from the SQL warehouse, chats with the agent endpoint, and asks Genie | `dapp/` (app `weatherwise-chat-agent`) |
+| **Experience** | The app reads KPIs from Lakebase synced tables (SQL warehouse as fallback), chats with the agent endpoint, and asks Genie over the Genie API | `dapp/` (app `weatherwise-chat-agent`) |
 
 > A person approves every escalation. All demo data is synthetic.
 
@@ -258,7 +265,7 @@ img/                              # README / solution-brief screenshots
 - **Active shipments** table with **status chips** (All · In-Transit · Delayed · …) that filter the table *and* the map's routes; clicking a row highlights the route; **Ask** sends that shipment to the agent
 - On-hand units by site
 
-A push-style **assistant drawer** (header button or floating "Ask WeatherWise") holds two tabs: the **WeatherWise Agent** (acts: tools, SOPs, alerts; shows a grouped, expandable tool-call trace) and **Ask Genie** (answers data questions with SQL). Header buttons open **Problem & Solution**, **Outcome Maps** (Life Sciences), and the animated **Data Flow**.
+A push-style **assistant drawer** (header button or floating "Ask WeatherWise") holds two tabs: the **WeatherWise Agent** (acts: tools, SOPs, alerts; shows a grouped, expandable tool-call trace) and **Ask Genie** (answers data questions with SQL). The demo bar opens **Problem & Solution**, **Outcome Maps** (Life Sciences), and the interactive **Architecture** diagram, plus a guided **Walkthrough** (press T).
 
 Priority **STAT** = needed for a scheduled procedure (ship immediately); **Surgery at risk** = ETA after the procedure date; **excursion** = latest sensor reading above the SOP max.
 

@@ -1,9 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { CircleMarker, MapContainer, Marker, Polyline, TileLayer, Tooltip, ZoomControl, useMap } from "react-leaflet";
 import L from "leaflet";
 import type { LatLngBoundsExpression, LatLngExpression } from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { AlertTriangle, Bot, X } from "lucide-react";
 import { callClass, tempCall } from "../tempCall";
 import { getJSON, type MapFacility, type MapRoute, type MapSite, type NetworkMap as MapData } from "../api";
 
@@ -39,9 +38,7 @@ type Selected =
   | null;
 
 const nf = new Intl.NumberFormat("en-US");
-const PRI: Record<string, number> = { STAT: 0, Urgent: 1, Routine: 2 };
 // Short list on small screens so the floating card never needs its own scroll.
-const HOT_LIMIT = typeof window !== "undefined" && window.innerHeight < 900 ? 3 : 4;
 
 function facilityColor(f: MapFacility) {
   if (f.excursions > 0) return C.coral;
@@ -93,7 +90,6 @@ export default function NetworkMap({
   statusFilter = null,
   focus = null,
   embedded = false,
-  onAskRoute,
 }: {
   warehouseOk: boolean | null;
   /** Provide data from a parent (Command Center) to skip this component's own fetch. */
@@ -104,8 +100,6 @@ export default function NetworkMap({
   focus?: MapRoute | null;
   /** Embedded in the Command Center: fixed height, no duplicate KPI tiles. */
   embedded?: boolean;
-  /** "Run agent" on a selected shipment (opens the assistant drawer with a prompt). */
-  onAskRoute?: (r: MapRoute) => void;
 }) {
   const [ownData, setData] = useState<MapData | null>(null);
   const data = dataProp !== undefined ? dataProp : ownData;
@@ -153,28 +147,20 @@ export default function NetworkMap({
   }, [selected]);
   const svgRenderer = useMemo(() => L.svg({ padding: 0.5 }), []); // focus route is SVG so it can animate
 
-  const facilityById = useMemo(
-    () => Object.fromEntries((data?.facilities ?? []).map((f) => [f.facility_id, f])),
-    [data],
-  );
-
-  const hotList = useMemo(
-    () =>
-      (data?.routes ?? [])
-        // Sensor already outside the product's range (TOO WARM / TOO COLD), highest priority first.
-        .filter((r) => r.excursion && r.status !== "Delivered")
-        .sort((a, b) => (PRI[a.priority] ?? 3) - (PRI[b.priority] ?? 3) || a.shipment_id.localeCompare(b.shipment_id)),
-    [data],
-  );
+  // Esc clears the selection (the map has no details popover to close)
+  useEffect(() => {
+    if (!selected) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setSelected(null);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [selected]);
 
   const toggle = (k: Exclude<keyof Layers, "routes">) => setLayers((l) => ({ ...l, [k]: !l[k] }));
 
-  const [panelOpen, setPanelOpen] = useState(true);
-
   return (
     <div className={`netmap ${embedded ? "embedded" : ""}`}>
-      <div className="netmap-canvas">
-        <MapContainer zoomSnap={0.25} zoomDelta={0.5} bounds={VIEWS.us.bounds} boundsOptions={{ paddingTopLeft: [20, 56], paddingBottomRight: [340, 20] }} zoomControl={false} preferCanvas={true} style={{ height: "100%", width: "100%" }}>
+      <div className="netmap-canvas" data-tour="map">
+        <MapContainer zoomSnap={0.25} zoomDelta={0.5} bounds={VIEWS.us.bounds} boundsOptions={{ paddingTopLeft: [20, 56], paddingBottomRight: [20, 20] }} zoomControl={false} preferCanvas={true} style={{ height: "100%", width: "100%" }}>
           {/* Esri dark gray canvas: keyless (CARTO now requires an API key from browsers) */}
           <TileLayer
             attribution="Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; OpenStreetMap contributors"
@@ -187,7 +173,7 @@ export default function NetworkMap({
           />
           <ZoomControl position="bottomright" />
           <AutoResize />
-          <FitView view={view} rightPad={panelOpen || selected ? 340 : 20} />
+          <FitView view={view} rightPad={20} />
           <FlyTo target={flyTarget} />
 
           {routes.map((r) => (
@@ -312,6 +298,11 @@ export default function NetworkMap({
             <LayerToggle on={layers.clinic} onClick={() => toggle("clinic")} color={C.soft} small label="Clinics" />
           </div>
           {statusFilter && <div className="ov-note">Showing {statusFilter} routes</div>}
+          {selected && (
+            <button className="ov-note ov-clear" onClick={() => setSelected(null)} title="Clear the selection (Esc)">
+              {selected.kind === "route" ? selected.item.shipment_id : selected.kind === "facility" ? selected.item.facility_name : selected.item.site_name} ✕
+            </button>
+          )}
         </div>
 
         <div className="map-ov map-legend">
@@ -322,51 +313,6 @@ export default function NetworkMap({
 
         {error && <div className="map-ov map-error">Map data unavailable: {error}</div>}
 
-        <div className={`map-ov map-panel ${panelOpen || selected ? "" : "collapsed"}`}>
-          {selected ? (
-            <Details sel={selected} facilityById={facilityById} onClose={() => setSelected(null)} onAskRoute={onAskRoute} />
-          ) : panelOpen ? (
-            <div className="card tight">
-              <button className="close" onClick={() => setPanelOpen(false)} aria-label="Hide out-of-range list">
-                <X size={14} />
-              </button>
-              <div className="lbl coral">
-                <AlertTriangle size={11} style={{ verticalAlign: -1 }} /> OUT OF RANGE NOW
-              </div>
-              {!data ? (
-                <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>Loading…</div>
-              ) : hotList.length === 0 ? (
-                <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>No shipments out of range.</div>
-              ) : (
-                <ul className="hot-list">
-                  {hotList.slice(0, HOT_LIMIT).map((r) => (
-                    <li
-                      key={r.shipment_id}
-                      onClick={() => {
-                        setSelected({ kind: "route", item: r });
-                        setFlyTarget([r.destination_latitude, r.destination_longitude]);
-                      }}
-                    >
-                      <div className="hl-top">
-                        <span className="mono">{r.shipment_id}</span>
-                        <span className={`pill ${r.priority === "STAT" ? "stat" : ""}`} title={r.priority === "STAT" ? "STAT: highest shipping priority" : undefined}>{r.priority}</span>
-                      </div>
-                      <div className="hl-main">{r.product_name} → {facilityById[r.destination_facility_id]?.facility_name ?? r.destination}</div>
-                      <div className="hl-sub">
-                        {tempCall(r) && <span className={`risk-badge ${callClass(tempCall(r)!)}`}>{tempCall(r)}</span>}{` ${r.last_recorded_temp_f}°F · range ${r.temperature_min_f}–${r.temperature_max_f}°F`}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {hotList.length > HOT_LIMIT && <div className="muted" style={{ fontSize: 11.5, marginTop: 6 }}>+{hotList.length - HOT_LIMIT} more in the table below</div>}
-            </div>
-          ) : (
-            <button className="ov-reopen" onClick={() => setPanelOpen(true)}>
-              <AlertTriangle size={12} /> Out of range ({hotList.length})
-            </button>
-          )}
-        </div>
       </div>
     </div>
   );
@@ -389,69 +335,3 @@ function LayerToggle({ on, onClick, color, label, square, small }: { on: boolean
   );
 }
 
-function Row({ k, v, tone }: { k: string; v: ReactNode; tone?: string }) {
-  return (
-    <div className="kv">
-      <span className="muted">{k}</span>
-      <span className={tone}>{v}</span>
-    </div>
-  );
-}
-
-function Details({ sel, facilityById, onClose, onAskRoute }: { sel: NonNullable<Selected>; facilityById: Record<string, MapFacility>; onClose: () => void; onAskRoute?: (r: MapRoute) => void }) {
-  return (
-    <div className="card tight details">
-      <button className="close" onClick={onClose} aria-label="Close">
-        <X size={14} />
-      </button>
-      {sel.kind === "site" && (
-        <>
-          <div className={`lbl ${sel.item.site_type === "Supply Center" ? "teal" : ""}`}>{sel.item.site_type.toUpperCase()} · {sel.item.site_id}</div>
-          <h3>{sel.item.site_name}</h3>
-          <Row k="Location" v={`${sel.item.city}, ${sel.item.state}`} />
-          <Row k="On hand" v={`${nf.format(sel.item.on_hand_units)} units`} />
-          <Row k="Active routes via site" v={sel.item.routed_shipments} />
-          <Row k="Products" v={sel.item.products.join(", ")} />
-          {sel.item.low_stock_products.length > 0 && <Row k="Low stock (≤4)" v={sel.item.low_stock_products.join(", ")} tone="coral" />}
-        </>
-      )}
-      {sel.kind === "facility" && (
-        <>
-          <div className="lbl">{sel.item.facility_type.toUpperCase()} · {sel.item.facility_id}</div>
-          <h3>{sel.item.facility_name}</h3>
-          <Row k="Location" v={`${sel.item.city}, ${sel.item.state}`} />
-          {sel.item.beds > 0 && <Row k="Beds" v={nf.format(sel.item.beds)} />}
-          <Row k="Operating rooms" v={sel.item.operating_rooms} />
-          <Row k="Served by" v={sel.item.serving_site_id} />
-          <Row k="Inbound shipments" v={sel.item.inbound} />
-          <Row k="Delayed" v={sel.item.delayed} tone={sel.item.delayed ? "amber" : undefined} />
-          <Row k="Temp excursions" v={sel.item.excursions} tone={sel.item.excursions ? "coral" : undefined} />
-        </>
-      )}
-      {sel.kind === "route" && (
-        <>
-          <div className="lbl">SHIPMENT · {sel.item.priority}</div>
-          <h3>
-            {sel.item.shipment_id} · {sel.item.product_name}
-          </h3>
-          <Row k="Route" v={`${sel.item.origin} → ${facilityById[sel.item.destination_facility_id]?.facility_name ?? sel.item.destination}`} />
-          <Row k="Carrier" v={sel.item.carrier} />
-          <Row k="Status" v={sel.item.status} tone={sel.item.status === "Delayed" ? "amber" : undefined} />
-          {sel.item.delay_reason && <Row k="Delay" v={`${sel.item.delay_reason} (+${sel.item.delay_hours}h)`} tone="amber" />}
-          <Row k="ETA" v={sel.item.eta_date === sel.item.original_eta_date ? sel.item.eta_date : `${sel.item.eta_date} (was ${sel.item.original_eta_date})`} />
-          <Row
-            k="Sensor"
-            v={`${sel.item.last_recorded_temp_f}°F (range ${sel.item.temperature_min_f}–${sel.item.temperature_max_f}°F)`}
-            tone={sel.item.excursion ? "coral" : undefined}
-          />
-          <Row k="Distance" v={`${nf.format(sel.item.route_miles)} mi`} />
-          {onAskRoute && (
-            <button data-keep-assist className="btn coral-solid run-agent" onClick={() => onAskRoute(sel.item)}>
-              <Bot size={14} /> Run agent on {sel.item.shipment_id}
-            </button>
-          )}
-        </>
-      )}
-    </div>
-  );
-}

@@ -65,8 +65,8 @@ export default function GeniePanel({ enabled }: { enabled: boolean }) {
         <div className="assist-body">
           {turns.length === 0 && (
             <div className="suggest">
-              {SAMPLES.map((s) => (
-                <button key={s} onClick={() => ask(s)} disabled={!enabled}>
+              {SAMPLES.map((s, i) => (
+                <button key={s} data-tour={i === 0 ? "genie-q-1" : undefined} onClick={() => ask(s)} disabled={!enabled}>
                   {s}
                 </button>
               ))}
@@ -113,7 +113,7 @@ function TurnView({ turn, onAsk }: { turn: Turn; onAsk: (q: string) => void }) {
       <div className="turn-q">{turn.question}</div>
       {turn.error && <div className="turn-a error">{turn.error}</div>}
       {turn.result && (
-        <div>
+        <div data-tour="genie-answer">
           <div className="turn-a"><Markdown text={turn.result.text} /></div>
           <div className="toggles">
             {turn.result.sql && (

@@ -1,17 +1,46 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Bot, ExternalLink, LayoutDashboard, Mic, Network, Sparkles, Workflow } from "lucide-react";
+import { BookOpen, Bot, Compass, ExternalLink, LayoutDashboard, Mic, Network, RotateCcw, Sparkles, Workflow } from "lucide-react";
 import { getJSON, type Health } from "./api";
 import CommandCenter from "./components/CommandCenter";
 import AssistantDrawer, { type AssistTab } from "./components/AssistantDrawer";
-import { DataFlowModal, OutcomeMapModal, ProblemSolutionModal } from "./components/Modals";
+import { ArchitectureModal, OutcomeMapModal, ProblemSolutionModal } from "./components/Modals";
+import Walkthrough from "./components/Walkthrough";
 
-type ModalKey = "ps" | "om" | "flow" | null;
+type ModalKey = "ps" | "om" | "arch" | null;
 
 export default function App() {
   const [health, setHealth] = useState<Health | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [modal, setModal] = useState<ModalKey>(null);
   const [assistOpen, setAssistOpen] = useState(false);
+  const [touring, setTouring] = useState(false);
+  // Bumping this remounts the assistant, clearing both conversations (Reset demo / walkthrough start).
+  const [resetKey, setResetKey] = useState(0);
+
+  const resetDemo = () => {
+    setModal(null);
+    setAssistOpen(false);
+    setPending(null);
+    setResetKey((k) => k + 1);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+  const toggleTour = () => {
+    if (!touring) resetDemo();
+    setTouring((t) => !t);
+  };
+  const tourRef = useRef(toggleTour);
+  tourRef.current = toggleTour;
+
+  // "T" starts or ends the walkthrough (ignored while typing).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement;
+      if (el.closest("input, textarea, select") || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "t" || e.key === "T") tourRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Click outside the assistant (or press Esc) to dismiss it. Controls that send something to the
   // assistant carry data-keep-assist so they don't close it. The chat stays mounted, so nothing is lost.
@@ -68,22 +97,6 @@ export default function App() {
           <p>Temperature-controlled logistics for surgical supplies. Protect every shipment in transit and escalate before it spoils.</p>
         </div>
         <div className="actions">
-          <button
-            className="btn"
-            title="Open the SA talk track and FAQs in a small window"
-            onClick={() => window.open("/talk-track.html", "ww-talk-track", "popup,width=560,height=820,left=40,top=60")}
-          >
-            <Mic size={13} /> <span className="bl">Talk Track</span>
-          </button>
-          <button className="btn" onClick={() => setModal("ps")} title="Problem & Solution">
-            <BookOpen size={13} /> <span className="bl shrink">Problem &amp; Solution</span>
-          </button>
-          <button className="btn" onClick={() => setModal("om")} title="Outcome Maps">
-            <Network size={13} /> <span className="bl shrink">Outcome Maps</span>
-          </button>
-          <button className="btn" onClick={() => setModal("flow")} title="Data Flow">
-            <Workflow size={13} /> <span className="bl shrink">Data Flow</span>
-          </button>
           {health?.dashboard_url && (
             <a className="btn" href={health.dashboard_url} target="_blank" rel="noopener noreferrer" title="Open the WeatherWise AI/BI dashboard (new tab)">
               <LayoutDashboard size={13} /> <span className="bl shrink">Dashboard</span> <ExternalLink size={11} />
@@ -98,6 +111,32 @@ export default function App() {
             <Bot size={13} /> <span className="bl-ask">Ask WeatherWise</span><span className="bl-ask-short">Ask</span>
           </button>
         </div>
+        {/* demo bar — presenter aids */}
+        <nav className="demobar" aria-label="Presenter">
+          <button className={`demo-btn primary ${touring ? "on" : ""}`} onClick={toggleTour} title="Start or end the guided walkthrough (T)">
+            <Compass size={13} /> Walkthrough <span className="demo-key">(T)</span>
+          </button>
+          <span className="demo-sep" />
+          <button className="demo-btn" onClick={() => setModal("ps")}>
+            <BookOpen size={13} /> Problem &amp; Solution
+          </button>
+          <button className="demo-btn" onClick={() => setModal("om")}>
+            <Network size={13} /> Outcome Maps
+          </button>
+          <button className="demo-btn" onClick={() => setModal("arch")}>
+            <Workflow size={13} /> Architecture
+          </button>
+          <button
+            className="demo-btn"
+            title="Open the SA talk track and FAQs in a small window"
+            onClick={() => window.open("/talk-track.html", "ww-talk-track", "popup,width=560,height=820,left=40,top=60")}
+          >
+            <Mic size={13} /> Talk Track &amp; FAQs
+          </button>
+          <button className="demo-btn reset" onClick={() => { setTouring(false); resetDemo(); }} title="Close everything and clear both conversations">
+            <RotateCcw size={12} /> Reset demo
+          </button>
+        </nav>
       </header>
 
       {healthError && <div className="notice" style={{ margin: 16 }}>Could not reach the API: {healthError}</div>}
@@ -106,7 +145,6 @@ export default function App() {
       <div className="stage">
         <main className="command">
           <CommandCenter
-            catalog={health?.catalog ?? ""}
             warehouseOk={health ? health.warehouse_configured : null}
             onAsk={(text) => {
               setAssistTab("agent");
@@ -117,6 +155,7 @@ export default function App() {
         </main>
       </div>
       <AssistantDrawer
+        key={resetKey}
         open={assistOpen}
         tab={assistTab}
         onTab={setAssistTab}
@@ -127,12 +166,19 @@ export default function App() {
       />
       </div>
 
-
-
-
       {modal === "ps" && <ProblemSolutionModal onClose={() => setModal(null)} />}
       {modal === "om" && <OutcomeMapModal onClose={() => setModal(null)} />}
-      {modal === "flow" && <DataFlowModal onClose={() => setModal(null)} />}
+      {modal === "arch" && <ArchitectureModal onClose={() => setModal(null)} />}
+      <Walkthrough
+        open={touring}
+        onClose={() => setTouring(false)}
+        modal={modal}
+        setModal={setModal}
+        setAssist={(t) => {
+          if (t) setAssistTab(t);
+          setAssistOpen(!!t);
+        }}
+      />
     </div>
   );
 }

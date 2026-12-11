@@ -157,7 +157,7 @@ export default function AgentChat({ enabled, pending }: { enabled: boolean; pend
         <div ref={endRef} />
       </div>
 
-      <div className="drawer-foot">
+      <div className="drawer-foot" data-tour="agent-input">
         <div className="input-wrap">
           <textarea
             className="input"
