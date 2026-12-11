@@ -415,7 +415,7 @@ function ArchBody({ litEdges }: { litEdges: Set<number> | null }) {
         <Bot size={28} />
         <div className="t">WeatherWise agent</div>
         <div className="s">Model Serving</div>
-        <div className="n">LangGraph · ResponsesAgent</div>
+        <div className="n">ResponsesAgent · tool calling</div>
       </div>
       <ANodeBox id="lake" tone="lake" icon={Database} t="Lakebase" s="synced tables" lines={["fast app reads"]} />
       <div className={`ar-pill genie ${genieDim}`} style={{ left: 892, top: 371 }}>Genie API</div>
